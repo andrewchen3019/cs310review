@@ -66,6 +66,9 @@ button{cursor:pointer}
 .sw{width:28px;height:28px;border-radius:50%;border:2px solid var(--panel);background:var(--c);box-shadow:0 0 0 1px var(--line);padding:0}
 .sw.on{box-shadow:0 0 0 3px var(--ink)}
 .del{color:#d33a1a}
+.qbar{position:absolute;left:50%;top:12px;transform:translateX(-50%);z-index:3;display:flex;gap:10px;align-items:center;max-width:calc(100% - 32px);background:var(--ink);color:var(--bg);border-radius:12px;padding:5px 5px 5px 14px;font-size:14px}
+.qbar span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.qbar .btn{min-height:36px;background:var(--bg);color:var(--ink);border:0}
 .hint{position:absolute;left:16px;bottom:12px;right:16px;margin:0;font-size:13px;color:var(--mute);pointer-events:none}
 .hint b{color:var(--ink);font-weight:600}
 .empty{position:absolute;inset:0;display:grid;place-content:center;text-align:center;gap:12px;pointer-events:none}
@@ -124,7 +127,7 @@ dialog textarea{width:100%;height:220px;border:1px solid var(--line);border-radi
 <header class="bar">
   <div class="ttl"><input id="ttl" aria-label="Map title" maxlength="80" value="CS310 Final Review"><small id="prog">Loading…</small></div>
   <div class="tools">
-    <input id="q" class="q" type="search" placeholder="Find a bubble" aria-label="Find a bubble">
+    <input id="q" class="q" type="search" name="find-bubble" placeholder="Find a bubble" aria-label="Find a bubble" autocomplete="off" autocorrect="off" spellcheck="false" data-lpignore="true" data-1p-ignore>
     <button id="addT" class="btn pri">+ Topic</button>
     <button id="undo" class="btn" title="Undo (Ctrl+Z)">Undo</button>
     <button id="fit" class="btn" title="Fit everything on screen">Fit</button>
@@ -139,6 +142,7 @@ dialog textarea{width:100%;height:220px;border:1px solid var(--line);border-radi
   <div id="stage"><svg id="wires" aria-hidden="true"></svg><div id="nodes"></div></div>
   <div id="sel" class="seltool" hidden></div>
   <div id="empty" class="empty" hidden><h2>Start your map</h2><p>Add a topic for each big unit of the course.</p><button id="addT2" class="btn pri">+ Add first topic</button></div>
+  <div id="qbar" class="qbar" hidden><span id="qbarT"></span><button id="qClear" class="btn">Clear search</button></div>
   <p id="hint" class="hint"><b>Drag</b> bubbles to arrange · <b>double-click</b> a small bubble to open its page · double-click empty space for a new topic<span id="sampleNote"> · the topics shown are samples: rename or delete them</span></p>
 </main>
 
@@ -192,11 +196,11 @@ dialog textarea{width:100%;height:220px;border:1px solid var(--line);border-radi
   </div>
   <div id="sbAuth" hidden>
     <p id="sbWho"></p>
-    <div id="sbLogin">
-      <label>Email<input id="sbEmail" type="email" autocomplete="email"></label>
-      <label>Password<input id="sbPw" type="password" autocomplete="current-password"></label>
-      <div class="row"><button id="sbIn" class="btn pri">Sign in</button><button id="sbUp" class="btn">Create account</button></div>
-    </div>
+    <form id="sbLogin" autocomplete="on">
+      <label>Email<input id="sbEmail" name="email" type="email" autocomplete="username"></label>
+      <label>Password<input id="sbPw" name="password" type="password" autocomplete="current-password"></label>
+      <div class="row"><button id="sbIn" type="submit" class="btn pri">Sign in</button><button id="sbUp" type="button" class="btn">Create account</button></div>
+    </form>
     <div class="row"><button id="sbOut" class="btn" hidden>Sign out</button><button id="sbForget" class="btn del">Disconnect project</button></div>
   </div>
   <details><summary>First time? Run the setup SQL once</summary><p>In Supabase open SQL Editor, paste this, and press Run. It creates the table, the privacy rules and a picture bucket.</p><pre id="sbSql"></pre><div class="row"><button id="sbSqlCopy" class="btn">Copy SQL</button></div></details>
@@ -332,12 +336,14 @@ function drawWires(){
   wires.innerHTML=h;
 }
 function search(){
-  const q=$('#q').value.trim().toLowerCase();
+  const raw=$('#q').value.trim(),q=raw.toLowerCase();let n=0;
   for(const t of board.topics){
-    const tm=!q||t.name.toLowerCase().includes(q);let any=false;
-    for(const s of t.subs){const m=!q||s.name.toLowerCase().includes(q);any=any||m;nodeEl(s.id)?.classList.toggle('dim',!m&&!tm)}
+    const tm=!q||t.name.toLowerCase().includes(q);let any=false;if(q&&tm)n++;
+    for(const s of t.subs){const m=!q||s.name.toLowerCase().includes(q);if(q&&m)n++;any=any||m;nodeEl(s.id)?.classList.toggle('dim',!m&&!tm)}
     nodeEl(t.id)?.classList.toggle('dim',!tm&&!any);
   }
+  $('#qbar').hidden=!q;
+  if(q)$('#qbarT').textContent=n?`${n} bubble${n===1?'':'s'} match “${raw}”`:`No bubbles match “${raw}”`;
 }
 function select(id){
   sel=id;for(const e of nodesEl.querySelectorAll('.nd'))e.classList.toggle('on',e.dataset.id===id);buildTool();
@@ -420,7 +426,7 @@ $('#toastU').onclick=()=>{undo();$('#toast').hidden=true};
 const ptrs=new Map();let g=null;
 const local=e=>{const r=vp.getBoundingClientRect();return {x:e.clientX-r.left,y:e.clientY-r.top}};
 vp.addEventListener('pointerdown',e=>{
-  if(e.target.closest('.seltool,.empty .btn')||e.target.isContentEditable)return;
+  if(e.target.closest('.seltool,.empty .btn,.qbar')||e.target.isContentEditable)return;
   if(e.button>0)return;
   ptrs.set(e.pointerId,local(e));vp.setPointerCapture(e.pointerId);
   if(ptrs.size===2){const [a,b]=[...ptrs.values()];g={mode:'pinch',d:Math.hypot(a.x-b.x,a.y-b.y),k:view.k};return}
@@ -466,6 +472,8 @@ $('#ttl').addEventListener('focus',()=>ttlBefore=snap());
 $('#ttl').addEventListener('change',e=>{const v=e.target.value.trim().slice(0,80)||'Final review';if(v!==board.title){pushUndo(ttlBefore);board.title=v;saveBoard()}e.target.value=v});
 $('#ttl').addEventListener('keydown',e=>{if(e.key==='Enter')e.target.blur()});
 $('#q').addEventListener('input',search);
+$('#q').addEventListener('change',search);
+$('#qClear').onclick=()=>{$('#q').value='';search();$('#q').blur()};
 $('#q').addEventListener('keydown',e=>{
   if(e.key!=='Enter')return;const q=e.target.value.trim().toLowerCase();if(!q)return;
   const hit=allNodes().find(n=>n.name.toLowerCase().includes(q));
@@ -676,6 +684,7 @@ $('#sbSave').onclick=async()=>{
   showSb();
 };
 async function afterAuth(data){sbUser=data&&data.user||null;if(!sbUser)return;sbSt('Signed in');try{await useSupabase()}catch(e){sbSt(sbMessage(e.sbErr?e:sbE(e)),true);fail(e.sbErr?e:sbE(e))}showSb()}
+$('#sbLogin').addEventListener('submit',e=>e.preventDefault());
 $('#sbIn').onclick=async()=>{
   const email=$('#sbEmail').value.trim(),password=$('#sbPw').value;if(!email||!password){sbSt('Enter your email and password',true);return}
   sbSt('Signing in…');const {data,error}=await sb.auth.signInWithPassword({email,password});
