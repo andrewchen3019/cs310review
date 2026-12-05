@@ -2,6 +2,10 @@
 
 An editable mind map for exam review: big topic bubbles connect to smaller subtopic bubbles, and each subtopic opens a notes page for text and pictures. It is a single file, `index.html`, with no build step.
 
+## Live site
+
+https://andrewchen3019.github.io/cs310review/ (served by GitHub Pages from the `main` branch, root folder).
+
 ## Saving
 
 The page picks the first of these that is available:
