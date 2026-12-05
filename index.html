@@ -44,14 +44,16 @@ button{cursor:pointer}
 #wires{position:absolute;left:0;top:0;width:1px;height:1px;overflow:visible}
 #wires path{fill:none;stroke-width:4;stroke-linecap:round}
 #wires path.dash{stroke-dasharray:2 10;stroke-width:4}
-.nd{position:absolute;transform:translate(-50%,-50%);border-radius:50%;display:grid;align-content:center;justify-items:center;text-align:center;padding:14px;user-select:none;-webkit-user-select:none;cursor:pointer;transition:opacity .2s}
+.nd{position:absolute;transform:translate(-50%,-50%);border-radius:50%;display:grid;align-content:center;justify-items:center;text-align:center;padding:14px;user-select:none;-webkit-user-select:none;-webkit-tap-highlight-color:transparent;cursor:pointer;transition:opacity .2s}
+.nd:focus{outline:none}
 .nd .lb{font-family:Outfit,sans-serif;line-height:1.08;overflow-wrap:break-word;hyphens:auto;outline:none}
 .nd .lb[contenteditable=true]{background:var(--panel);color:var(--ink);border-radius:6px;padding:2px 6px;box-shadow:0 0 0 2px var(--accent);cursor:text;user-select:text;-webkit-user-select:text}
 .nd .mt{font-size:14px;margin-top:4px;opacity:.85;white-space:nowrap}
 .tp{width:200px;height:200px;padding:18px;background:var(--c);color:var(--t);box-shadow:7px 7px 0 color-mix(in srgb,var(--c) 28%,transparent)}
 .tp .lb{font-weight:800;font-size:25px}
 .sb{padding:12px;width:168px;height:168px;background:var(--panel);border:5px solid var(--c);color:var(--ink)}
-.sb.full{background:color-mix(in srgb,var(--c) 16%,var(--panel))}
+.sb.full{background:var(--c);color:var(--t)}
+.sb.full .mt{color:var(--t);opacity:.88}
 .sb .lb{font-weight:600;font-size:19px}
 .sb .mt{color:var(--mute);opacity:1}
 .nd.long .lb{font-size:17px}
@@ -313,7 +315,7 @@ function render(){
   for(const t of board.topics){
     const [c,tc]=COLORS[t.color];
     h+=`<div class="nd tp${t.name.length>20?' long':''}${sel===t.id?' on':''}" tabindex="0" data-id="${esc(t.id)}" style="left:${t.x}px;top:${t.y}px;--c:${c};--t:${tc}"><span class="lb">${esc(t.name)}</span><span class="mt">${t.subs.length} subtopic${t.subs.length===1?'':'s'}</span></div>`;
-    for(const s of t.subs)h+=`<div class="nd sb${s.w||s.p?' full':''}${s.name.length>18?' long':''}${sel===s.id?' on':''}" tabindex="0" data-id="${esc(s.id)}" style="left:${s.x}px;top:${s.y}px;--c:${c}"><span class="lb">${esc(s.name)}</span><span class="mt">${metaText(s)}</span></div>`;
+    for(const s of t.subs)h+=`<div class="nd sb${s.w||s.p?' full':''}${s.name.length>18?' long':''}${sel===s.id?' on':''}" tabindex="0" data-id="${esc(s.id)}" style="left:${s.x}px;top:${s.y}px;--c:${c};--t:${tc}"><span class="lb">${esc(s.name)}</span><span class="mt">${metaText(s)}</span></div>`;
   }
   nodesEl.innerHTML=h;drawWires();search();
   if(sel&&!find(sel))sel=null;buildTool();
