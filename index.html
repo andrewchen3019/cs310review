@@ -107,6 +107,12 @@ dialog{border:1px solid var(--line);border-radius:14px;background:var(--panel);c
 dialog::backdrop{background:rgb(0 0 0/.4)}
 dialog h2{font:800 26px/1.1 Outfit,sans-serif;margin:0 0 6px}
 dialog p{margin:0 0 12px;color:var(--mute);font-size:15px}
+dialog label{display:grid;gap:4px;font-weight:600;font-size:14px;margin-bottom:10px}
+dialog input{min-height:44px;border:1px solid var(--line);border-radius:10px;padding:0 12px;background:var(--soft);font-size:16px;font-weight:400}
+dialog details{margin-top:14px;border-top:1px solid var(--line);padding-top:10px}
+dialog summary{cursor:pointer;font-weight:600;min-height:32px}
+dialog pre{max-height:200px;overflow:auto;background:var(--soft);padding:10px;border-radius:10px;font:13px/1.4 ui-monospace,monospace;white-space:pre}
+.warn{background:light-dark(#fff3cd,#3a2f00);color:var(--ink);padding:8px 12px;border-radius:10px}
 dialog textarea{width:100%;height:220px;border:1px solid var(--line);border-radius:10px;background:var(--soft);padding:10px;font:13px/1.4 ui-monospace,monospace}
 .row{display:flex;gap:8px;flex-wrap:wrap;margin-top:12px}
 @media (max-width:600px){.q{width:150px}.tp{width:140px;height:140px}.tp .lb{font-size:18px}.hint{display:none}.pgh{padding-bottom:14px}}
@@ -122,6 +128,7 @@ dialog textarea{width:100%;height:220px;border:1px solid var(--line);border-radi
     <button id="fit" class="btn" title="Fit everything on screen">Fit</button>
     <button id="zout" class="btn sq" aria-label="Zoom out">−</button>
     <button id="zin" class="btn sq" aria-label="Zoom in">+</button>
+    <button id="sbBtn" class="btn">Supabase</button>
     <button id="bkBtn" class="btn">Backup</button>
     <span id="st" class="st">Connecting…</span>
   </div>
@@ -169,6 +176,29 @@ dialog textarea{width:100%;height:220px;border:1px solid var(--line);border-radi
   <p>Your map saves automatically. This copies everything (map and pages) as text you can keep elsewhere, or paste an earlier backup here and restore it.</p>
   <textarea id="bkT" spellcheck="false" aria-label="Backup text"></textarea>
   <div class="row"><button id="bkCopy" class="btn pri">Copy</button><button id="bkRestore" class="btn">Restore from text</button><button id="bkClose" class="btn">Close</button><span id="bkSt" class="st"></span></div>
+</dialog>
+
+<dialog id="sbd">
+  <h2>Save to Supabase</h2>
+  <p>Connect your own Supabase project, then sign in. Your map and pages are stored in your project, and only your account can read or change them.</p>
+  <p id="sbArt" class="warn" hidden>This copy is open inside the Claude artifact viewer, which blocks connections to outside sites. To use Supabase, open index.html from the repository (or wherever you host it) in a normal browser tab.</p>
+  <div id="sbConn">
+    <label>Project URL<input id="sbUrl" placeholder="https://abcd1234.supabase.co" autocomplete="off" spellcheck="false"></label>
+    <label>Anon / publishable key<input id="sbKey" placeholder="eyJ… or sb_publishable_…" autocomplete="off" spellcheck="false"></label>
+    <p>Both are in Project Settings → API. Use the anon (publishable) key, never the service_role or secret key. They are kept in this browser only.</p>
+    <div class="row"><button id="sbSave" class="btn pri">Connect</button></div>
+  </div>
+  <div id="sbAuth" hidden>
+    <p id="sbWho"></p>
+    <div id="sbLogin">
+      <label>Email<input id="sbEmail" type="email" autocomplete="email"></label>
+      <label>Password<input id="sbPw" type="password" autocomplete="current-password"></label>
+      <div class="row"><button id="sbIn" class="btn pri">Sign in</button><button id="sbUp" class="btn">Create account</button></div>
+    </div>
+    <div class="row"><button id="sbOut" class="btn" hidden>Sign out</button><button id="sbForget" class="btn del">Disconnect project</button></div>
+  </div>
+  <details><summary>First time? Run the setup SQL once</summary><p>In Supabase open SQL Editor, paste this, and press Run. It creates the table, the privacy rules and a picture bucket.</p><pre id="sbSql"></pre><div class="row"><button id="sbSqlCopy" class="btn">Copy SQL</button></div></details>
+  <div class="row"><button id="sbClose" class="btn">Close</button><span id="sbSt" class="st"></span></div>
 </dialog>
 
 <script>
@@ -221,7 +251,8 @@ const nodeEl=id=>nodesEl.querySelector(`[data-id="${CSS.escape(id)}"]`);
 /* ---------- page HTML sanitiser: notes are text, never live markup ---------- */
 const KEEP=new Set(['B','STRONG','I','EM','U','P','DIV','BR','UL','OL','LI','H3','MARK','IMG','BLOCKQUOTE']);
 const DROP=new Set(['SCRIPT','STYLE','IFRAME','OBJECT','EMBED','SVG','MATH','TEMPLATE','NOSCRIPT','HEAD','TITLE','META','LINK','FORM','INPUT','BUTTON','SELECT','TEXTAREA','VIDEO','AUDIO','CANVAS']);
-const okSrc=s=>/^\/_blob\/[^\s"'<>]+$/.test(s)||/^data:image\/(png|jpeg|gif|webp|svg\+xml);base64,[A-Za-z0-9+/=]+$/.test(s);
+let SB_IMG=null;
+const okSrc=s=>(!!SB_IMG&&s.startsWith(SB_IMG)&&/^[\w.\/-]+$/.test(s.slice(SB_IMG.length)))||/^\/_blob\/[^\s"'<>]+$/.test(s)||/^data:image\/(png|jpeg|gif|webp|svg\+xml);base64,[A-Za-z0-9+/=]+$/.test(s);
 function cleanNode(n){
   for(const c of [...n.childNodes]){
     if(c.nodeType===3)continue;
@@ -239,7 +270,7 @@ function cleanNode(n){
 function clean(html){const d=new DOMParser().parseFromString('<!DOCTYPE html><body>'+String(html||''),'text/html');cleanNode(d.body);return d.body.innerHTML}
 
 /* ---------- storage ---------- */
-const LS={get(k){try{return localStorage.getItem(k)}catch{return null}},set(k,v){localStorage.setItem(k,v)}};
+const LS={get(k){try{return localStorage.getItem(k)}catch{return null}},set(k,v){localStorage.setItem(k,v)},del(k){try{localStorage.removeItem(k)}catch{}}};
 const localBackend={mode:'local',
   getBoard(){try{return normBoard(JSON.parse(LS.get('mm.board')))}catch{return null}},
   async setBoard(b){LS.set('mm.board',JSON.stringify(b))},
@@ -251,10 +282,11 @@ function dbBackend(db){return {mode:'db',
   async setPage(id,html){await db.doc('pages/'+id).set({html,at:Date.now()})}}}
 
 function status(msg,bad){const e=$('#st');e.textContent=msg;e.classList.toggle('bad',!!bad)}
-const okMsg=()=>readOnly?'View only: edits are not saved':backend&&backend.mode==='local'?'Saved in this browser only':'All changes saved';
+const okMsg=()=>readOnly?'View only: edits are not saved':backend&&backend.mode==='local'?'Saved in this browser only':backend&&backend.mode==='supabase'?'Saved to Supabase':'All changes saved';
 function fail(e,where){
   const c=e&&e.code;let m;
-  if(c==='invalid_argument'||c==='not_granted'){readOnly=true;m='View only: edits are not saved'}
+  if(e&&e.sbErr)m=sbMessage(e);
+  else if(c==='invalid_argument'||c==='not_granted'){readOnly=true;m='View only: edits are not saved'}
   else if(c==='quota_exceeded')m='Storage is full: remove some pictures';
   else if(e&&e.name==='QuotaExceededError')m='Browser storage is full: remove some pictures';
   else m="Couldn't save: check your connection";
@@ -505,6 +537,12 @@ ed.addEventListener('keydown',e=>{if(selImg&&(e.key==='Delete'||e.key==='Backspa
 function shrink(file,max,q){return createImageBitmap(file).then(bm=>{const sc=Math.min(1,max/Math.max(bm.width,bm.height)),c=document.createElement('canvas');c.width=Math.round(bm.width*sc);c.height=Math.round(bm.height*sc);const x=c.getContext('2d');x.fillStyle='#fff';x.fillRect(0,0,c.width,c.height);x.drawImage(bm,0,0,c.width,c.height);return new Promise((res,rej)=>c.toBlob(b=>b?res(b):rej(new Error('encode')),'image/jpeg',q))})}
 const toDataURL=b=>new Promise((res,rej)=>{const r=new FileReader();r.onload=()=>res(r.result);r.onerror=rej;r.readAsDataURL(b)});
 async function storeImage(f){
+  if(backend&&backend.mode==='supabase'){
+    const blob=f.type==='image/gif'&&f.size<8e6?f:await shrink(f,2000,.86),ext=blob.type==='image/gif'?'gif':'jpg';
+    const path=`${sbUser.id}/${Date.now()}-${Math.random().toString(36).slice(2,8)}.${ext}`;
+    const {error}=await sb.storage.from('organizer-images').upload(path,blob,{contentType:blob.type,upsert:false});
+    if(error)throw sbE(error);return SB_IMG+path;
+  }
   if(assets){const blob=f.size>1.5e6&&f.type!=='image/gif'?await shrink(f,2000,.86):f;const r=await assets.upload(blob);return '/_blob/'+r.id}
   return toDataURL(await shrink(f,1100,.8));
 }
@@ -557,9 +595,102 @@ $('#bkRestore').onclick=async()=>{
 };
 $('#bkClose').onclick=()=>bk.close();
 
+/* ---------- Supabase ---------- */
+// Optional: fill these in to skip the Connect step. Use the anon / publishable key only, never service_role.
+const SUPABASE={url:'',key:''};
+const SB_LIB='https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.js';
+const SB_SQL="-- Run once in your Supabase project: Dashboard \u2192 SQL Editor \u2192 New query \u2192 paste \u2192 Run.\n-- Creates the table the review map saves into, locks it so each signed-in user\n-- only sees their own rows, and adds a storage bucket for pictures.\n\ncreate table if not exists public.organizer (\n  user_id uuid not null default auth.uid() references auth.users(id) on delete cascade,\n  key text not null check (char_length(key) \u003c= 80),\n  data jsonb not null,\n  updated_at timestamptz not null default now(),\n  primary key (user_id, key)\n);\n\nalter table public.organizer enable row level security;\ngrant select, insert, update, delete on public.organizer to authenticated;\n\ndrop policy if exists \"organizer: own rows\" on public.organizer;\ncreate policy \"organizer: own rows\" on public.organizer\n  for all to authenticated\n  using (user_id = auth.uid())\n  with check (user_id = auth.uid());\n\n-- Pictures: public bucket (files have unguessable names), uploads only into your own folder.\ninsert into storage.buckets (id, name, public)\nvalues ('organizer-images', 'organizer-images', true)\non conflict (id) do nothing;\n\ndrop policy if exists \"organizer images: upload own\" on storage.objects;\ncreate policy \"organizer images: upload own\" on storage.objects\n  for insert to authenticated\n  with check (bucket_id = 'organizer-images' and (storage.foldername(name))[1] = auth.uid()::text);\n\ndrop policy if exists \"organizer images: delete own\" on storage.objects;\ncreate policy \"organizer images: delete own\" on storage.objects\n  for delete to authenticated\n  using (bucket_id = 'organizer-images' and (storage.foldername(name))[1] = auth.uid()::text);\n";
+let sb=null,sbUser=null,unsubDb=null;
+function sbConfig(){if(SUPABASE.url&&SUPABASE.key)return {url:SUPABASE.url,key:SUPABASE.key};try{const c=JSON.parse(LS.get('mm.sb'));if(c&&typeof c.url==='string'&&typeof c.key==='string')return c}catch{}return null}
+function normUrl(u){u=String(u||'').trim().replace(/\/+$/,'');return /^https:\/\/[\w.-]+(:\d+)?$/.test(u)?u:null}
+function badKey(k){if(/^sb_secret_/.test(k))return true;const p=k.split('.');if(p.length===3){try{return JSON.parse(atob(p[1].replace(/-/g,'+').replace(/_/g,'/'))).role==='service_role'}catch{}}return false}
+function sbE(error){const e=new Error(error&&error.message||'Supabase error');e.sbErr=true;e.sbCode=error&&(error.code||error.statusCode||error.status);return e}
+function sbMessage(e){
+  const c=String(e.sbCode||''),m=e.message||'';
+  if(c==='42P01'||c==='PGRST205'||/organizer/.test(m)&&/not (exist|find)/i.test(m))return 'Supabase table missing: run the setup SQL';
+  if(c==='42501'||/row-level security|policy/i.test(m))return 'Supabase refused the save: run the setup SQL';
+  if(/bucket/i.test(m))return 'Picture bucket missing: run the setup SQL';
+  if(/JWT|session|auth/i.test(m))return 'Supabase sign-in expired: sign in again';
+  if(/fetch|network/i.test(m))return "Couldn't reach Supabase";
+  return 'Supabase: '+m.slice(0,80);
+}
+function loadLib(){return window.supabase&&window.supabase.createClient?Promise.resolve():new Promise((res,rej)=>{const sc=document.createElement('script');sc.src=SB_LIB;sc.onload=res;sc.onerror=()=>rej(new Error('Could not load the Supabase library'));document.head.append(sc)})}
+async function sbInit(c){
+  await loadLib();
+  sb=window.supabase.createClient(c.url,c.key,{auth:{persistSession:true,autoRefreshToken:true,storageKey:'mm.sb.auth'}});
+  SB_IMG=c.url+'/storage/v1/object/public/organizer-images/';
+  const {data}=await sb.auth.getSession();sbUser=data&&data.session?data.session.user:null;
+}
+function sbBackend(){
+  const uid=sbUser.id,T=()=>sb.from('organizer');
+  const up=async(key,data)=>{const {error}=await T().upsert({user_id:uid,key,data,updated_at:new Date().toISOString()},{onConflict:'user_id,key'});if(error)throw sbE(error)};
+  const get=async key=>{const {data,error}=await T().select('data').eq('user_id',uid).eq('key',key).maybeSingle();if(error)throw sbE(error);return data?data.data:null};
+  return {mode:'supabase',
+    async getBoard(){return normBoard(await get('board'))},
+    setBoard:b=>up('board',b),
+    async getPage(id){const d=await get('page:'+id);return d&&typeof d==='object'?String(d.html||''):null},
+    setPage:(id,html)=>up('page:'+id,{html})};
+}
+async function useSupabase(){
+  if(cur)closePage();
+  const sbb=sbBackend(),prev=backend;status('Loading from Supabase…');
+  const remote=await sbb.getBoard();
+  if(remote)board=remote;
+  else{
+    status('Copying your map into Supabase…');
+    const b=JSON.parse(snap());
+    for(const s of b.topics.flatMap(t=>t.subs)){let h=null;try{h=prev?await prev.getPage(s.id):null}catch{}h=h??SAMPLE_PAGES[s.id];if(h)await sbb.setPage(s.id,clean(h))}
+    await sbb.setBoard(b);toast('Your map is now saved in Supabase');
+  }
+  if(unsubDb){unsubDb();unsubDb=null}
+  backend=sbb;readOnly=false;dirty=false;clearTimeout(saveT);undoStack=[];
+  isSample=false;$('#sampleNote').hidden=true;render();fit();status(okMsg());
+}
+document.addEventListener('visibilitychange',async()=>{
+  if(document.hidden||!backend||backend.mode!=='supabase'||dirty||saving||renaming||g||cur)return;
+  try{const b=await backend.getBoard();if(b&&JSON.stringify(b)!==snap()){board=b;render()}}catch{}
+});
+
+const sbd=$('#sbd'),sbSt=(t,bad)=>{const e=$('#sbSt');e.textContent=t;e.classList.toggle('bad',!!bad)};
+function showSb(){
+  $('#sbArt').hidden=!window.claude;
+  $('#sbConn').hidden=!!sb;$('#sbAuth').hidden=!sb;
+  const c=sbConfig();if(c&&!sb){$('#sbUrl').value=c.url;$('#sbKey').value=c.key}
+  if(sb){$('#sbWho').textContent=sbUser?`Signed in as ${sbUser.email||'your account'}. Your map saves to Supabase automatically.`:'Connected. Sign in, or create an account the first time.';
+    $('#sbLogin').hidden=!!sbUser;$('#sbOut').hidden=!sbUser;$('#sbForget').hidden=!!SUPABASE.url}
+}
+$('#sbSql').textContent=SB_SQL;
+$('#sbBtn').onclick=()=>{sbSt('');showSb();sbd.showModal()};
+$('#sbClose').onclick=()=>sbd.close();
+$('#sbSqlCopy').onclick=async()=>{try{await navigator.clipboard.writeText(SB_SQL);sbSt('SQL copied')}catch{const r=document.createRange();r.selectNodeContents($('#sbSql'));const s=getSelection();s.removeAllRanges();s.addRange(r);sbSt('Selected: press Ctrl+C')}};
+$('#sbSave').onclick=async()=>{
+  const url=normUrl($('#sbUrl').value),key=$('#sbKey').value.trim();
+  if(!url){sbSt('Enter the project URL, like https://abcd1234.supabase.co',true);return}
+  if(!key){sbSt('Enter the anon key',true);return}
+  if(badKey(key)){sbSt("That's a secret (service_role) key. Use the anon / publishable key instead.",true);return}
+  sbSt('Connecting…');
+  try{await sbInit({url,key});try{LS.set('mm.sb',JSON.stringify({url,key}))}catch{}sbSt(sbUser?'Connected':'Connected. Now sign in.');if(sbUser)await useSupabase()}
+  catch(e){sb=null;sbSt(e.sbErr?sbMessage(e):e.message||"Couldn't connect",true)}
+  showSb();
+};
+async function afterAuth(data){sbUser=data&&data.user||null;if(!sbUser)return;sbSt('Signed in');try{await useSupabase()}catch(e){sbSt(sbMessage(e.sbErr?e:sbE(e)),true);fail(e.sbErr?e:sbE(e))}showSb()}
+$('#sbIn').onclick=async()=>{
+  const email=$('#sbEmail').value.trim(),password=$('#sbPw').value;if(!email||!password){sbSt('Enter your email and password',true);return}
+  sbSt('Signing in…');const {data,error}=await sb.auth.signInWithPassword({email,password});
+  if(error){sbSt(error.message,true);return}$('#sbPw').value='';afterAuth(data);
+};
+$('#sbUp').onclick=async()=>{
+  const email=$('#sbEmail').value.trim(),password=$('#sbPw').value;if(!email||password.length<6){sbSt('Enter an email and a password of 6+ characters',true);return}
+  sbSt('Creating account…');const {data,error}=await sb.auth.signUp({email,password});
+  if(error){sbSt(error.message,true);return}$('#sbPw').value='';
+  if(data&&data.session)afterAuth(data);else sbSt('Check your email to confirm the account, then sign in here.');
+};
+$('#sbOut').onclick=async()=>{clearTimeout(pageT);if(dirty)await flush();try{await sb.auth.signOut()}catch{}location.reload()};
+$('#sbForget').onclick=async()=>{try{if(sb)await sb.auth.signOut()}catch{}LS.del('mm.sb');LS.del('mm.sb.auth');location.reload()};
+
 /* ---------- boot ---------- */
 render();fit();
-async function boot(){
+async function bootFallback(){
   let db=null;
   try{if(window.claude&&claude.use)[db,assets]=await Promise.all([claude.use('db'),claude.use('assets').catch(()=>null)])}catch{db=null}
   if(!db){
@@ -569,7 +700,8 @@ async function boot(){
   }
   backend=dbBackend(db);status('Loading your map…');
   let first=true;const timer=setTimeout(()=>status("Can't reach your saved map yet",true),10000);
-  db.doc('boards/main').onSnapshot(s=>{
+  unsubDb=db.doc('boards/main').onSnapshot(s=>{
+    if(!backend||backend.mode!=='db')return;
     if(!s.metadata.fromCache)clearTimeout(timer);
     if(!s.exists){if(first){first=false;status(okMsg());if(dirty)flush()}return}
     if(s.metadata.hasPendingWrites||saving||dirty||renaming||g)return;
@@ -578,6 +710,15 @@ async function boot(){
     board=b;isSample=false;$('#sampleNote').hidden=true;render();if(first){first=false;fit();status(okMsg())}
     if(cur){const f=find(cur);if(!f)closePage();else if(document.activeElement!==$('#pgTitle'))$('#pgTitle').value=f.s.name}
   },e=>{clearTimeout(timer);fail(e)});
+}
+async function boot(){
+  const c=sbConfig();
+  if(c&&normUrl(c.url)&&!badKey(c.key)){
+    try{await sbInit({url:normUrl(c.url),key:c.key});if(sbUser){await useSupabase();return}}
+    catch(e){sb=sb||null;await bootFallback();fail(e.sbErr?e:sbE(e));return}
+  }
+  await bootFallback();
+  if(sb&&!sbUser)status('Supabase connected: sign in to save there',true);
 }
 boot();
 }
