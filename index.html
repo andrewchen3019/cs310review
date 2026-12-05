@@ -47,15 +47,15 @@ button{cursor:pointer}
 .nd{position:absolute;transform:translate(-50%,-50%);border-radius:50%;display:grid;align-content:center;justify-items:center;text-align:center;padding:14px;user-select:none;-webkit-user-select:none;cursor:pointer;transition:opacity .2s}
 .nd .lb{font-family:Outfit,sans-serif;line-height:1.08;overflow-wrap:break-word;hyphens:auto;outline:none}
 .nd .lb[contenteditable=true]{background:var(--panel);color:var(--ink);border-radius:6px;padding:2px 6px;box-shadow:0 0 0 2px var(--accent);cursor:text;user-select:text;-webkit-user-select:text}
-.nd .mt{font-size:13px;margin-top:4px;opacity:.85;white-space:nowrap}
-.tp{width:164px;height:164px;background:var(--c);color:var(--t);box-shadow:7px 7px 0 color-mix(in srgb,var(--c) 28%,transparent)}
-.tp .lb{font-weight:800;font-size:21px}
-.sb{padding:10px;width:136px;height:136px;background:var(--panel);border:5px solid var(--c);color:var(--ink)}
+.nd .mt{font-size:14px;margin-top:4px;opacity:.85;white-space:nowrap}
+.tp{width:200px;height:200px;padding:18px;background:var(--c);color:var(--t);box-shadow:7px 7px 0 color-mix(in srgb,var(--c) 28%,transparent)}
+.tp .lb{font-weight:800;font-size:25px}
+.sb{padding:12px;width:168px;height:168px;background:var(--panel);border:5px solid var(--c);color:var(--ink)}
 .sb.full{background:color-mix(in srgb,var(--c) 16%,var(--panel))}
-.sb .lb{font-weight:600;font-size:16px}
+.sb .lb{font-weight:600;font-size:19px}
 .sb .mt{color:var(--mute);opacity:1}
-.nd.long .lb{font-size:15px}
-.tp.long .lb{font-size:18px}
+.nd.long .lb{font-size:17px}
+.tp.long .lb{font-size:21px}
 .nd.on{outline:3px dashed var(--accent);outline-offset:6px}
 .nd.dim{opacity:.18}
 .nd.hit{outline:3px solid var(--accent);outline-offset:6px}
@@ -115,7 +115,7 @@ dialog pre{max-height:200px;overflow:auto;background:var(--soft);padding:10px;bo
 .warn{background:light-dark(#fff3cd,#3a2f00);color:var(--ink);padding:8px 12px;border-radius:10px}
 dialog textarea{width:100%;height:220px;border:1px solid var(--line);border-radius:10px;background:var(--soft);padding:10px;font:13px/1.4 ui-monospace,monospace}
 .row{display:flex;gap:8px;flex-wrap:wrap;margin-top:12px}
-@media (max-width:600px){.q{width:150px}.tp{width:140px;height:140px}.tp .lb{font-size:18px}.hint{display:none}.pgh{padding-bottom:14px}}
+@media (max-width:600px){.q{width:150px}.tp{width:180px;height:180px}.tp .lb{font-size:22px}.hint{display:none}.pgh{padding-bottom:14px}}
 </style>
 </head>
 <body>
@@ -204,7 +204,7 @@ dialog textarea{width:100%;height:220px;border:1px solid var(--line);border-radi
 <script>
 {
 const COLORS=[['#ff4a1c','#ffffff'],['#1240e0','#ffffff'],['#f2b705','#1d1600'],['#0e9f8e','#ffffff'],['#c2185b','#ffffff'],['#6b3fd4','#ffffff'],['#39424f','#ffffff']];
-const RT=82,RS=68;
+const RT=100,RS=84;
 const $=s=>document.querySelector(s);
 const uid=p=>p+Math.random().toString(36).slice(2,10);
 const esc=s=>String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
@@ -378,14 +378,14 @@ function freeAround(cx,cy,radii,minD,start){
 }
 function addTopic(x,y){
   if(readOnly)return;
-  if(x==null){const c={x:(vp.clientWidth/2-view.x)/view.k,y:(vp.clientHeight/2-view.y)/view.k};const p=board.topics.length?freeAround(c.x,c.y,[0,320,520,720,920],300,0):c;x=p.x;y=p.y}
+  if(x==null){const c={x:(vp.clientWidth/2-view.x)/view.k,y:(vp.clientHeight/2-view.y)/view.k};const p=board.topics.length?freeAround(c.x,c.y,[0,400,620,840,1060],380,0):c;x=p.x;y=p.y}
   pushUndo();const used=board.topics.map(t=>t.color);const color=[0,1,2,3,4,5,6].find(i=>!used.includes(i))??board.topics.length%COLORS.length;
   const t={id:uid('t-'),name:'New topic',color,x,y,subs:[]};board.topics.push(t);sel=t.id;render();saveBoard();
   if((x*view.k+view.x<0||x*view.k+view.x>vp.clientWidth||y*view.k+view.y<0||y*view.k+view.y>vp.clientHeight))centerOn(t);
   startRename(t.id,true);
 }
 function addSub(t){
-  pushUndo();const away=Math.atan2(t.y,t.x)||0,p=freeAround(t.x,t.y,[230,290,350],150,away-Math.PI/2);
+  pushUndo();const away=Math.atan2(t.y,t.x)||0,p=freeAround(t.x,t.y,[270,330,390],190,away-Math.PI/2);
   const s={id:uid('s-'),name:'New subtopic',x:p.x,y:p.y,w:0,p:0};t.subs.push(s);sel=s.id;render();saveBoard();startRename(s.id,true);
 }
 function del(id){
