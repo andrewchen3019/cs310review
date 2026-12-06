@@ -3,6 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="referrer" content="no-referrer">
 <title>CS310 Review Map</title>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
@@ -268,7 +269,7 @@ const nodeEl=id=>nodesEl.querySelector(`[data-id="${CSS.escape(id)}"]`);
 const KEEP=new Set(['B','STRONG','I','EM','U','P','DIV','BR','UL','OL','LI','H3','MARK','IMG','BLOCKQUOTE','TABLE','THEAD','TBODY','TFOOT','TR','TH','TD']);
 const DROP=new Set(['SCRIPT','STYLE','IFRAME','OBJECT','EMBED','SVG','MATH','TEMPLATE','NOSCRIPT','HEAD','TITLE','META','LINK','FORM','INPUT','BUTTON','SELECT','TEXTAREA','VIDEO','AUDIO','CANVAS','COLGROUP','COL']);
 let SB_IMG=null;
-const okSrc=s=>(!!SB_IMG&&s.startsWith(SB_IMG)&&/^[\w.\/-]+$/.test(s.slice(SB_IMG.length)))||/^\/_blob\/[^\s"'<>]+$/.test(s)||/^data:image\/(png|jpeg|gif|webp|svg\+xml);base64,[A-Za-z0-9+/=]+$/.test(s);
+const okSrc=s=>/^https:\/\/[^\s"'<>\\]{4,2000}$/.test(s)||(!!SB_IMG&&s.startsWith(SB_IMG)&&/^[\w.\/-]+$/.test(s.slice(SB_IMG.length)))||/^\/_blob\/[^\s"'<>]+$/.test(s)||/^data:image\/(png|jpeg|gif|webp|svg\+xml);base64,[A-Za-z0-9+/=]+$/.test(s);
 function cleanNode(n){
   for(const c of [...n.childNodes]){
     if(c.nodeType===3)continue;
@@ -663,30 +664,47 @@ function tsvTable(text){
   if(rows.length<1||!rows.some(r=>r.length>1))return null;
   return '<table><tbody>'+rows.map((r,i)=>'<tr>'+r.map(c=>i===0?`<th>${esc(c)}</th>`:`<td>${esc(c)}</td>`).join('')+'</tr>').join('')+'</tbody></table><p><br></p>';
 }
-async function pasteHTML(h){
-  const d=new DOMParser().parseFromString('<!DOCTYPE html><body>'+h,'text/html'),jobs=[],nonce=Date.now().toString(36);
+async function grab(src){
+  const ac=new AbortController(),tm=setTimeout(()=>ac.abort(),12000);
+  try{const r=await fetch(src,{signal:ac.signal,credentials:'omit',referrerPolicy:'no-referrer'});if(!r.ok)throw 0;const b=await r.blob();if(!/^image\//.test(b.type))throw 0;return b}
+  finally{clearTimeout(tm)}
+}
+const loads=src=>new Promise(res=>{const im=new Image();im.referrerPolicy='no-referrer';const t=setTimeout(()=>res(false),10000);im.onload=()=>{clearTimeout(t);res(im.naturalWidth>0)};im.onerror=()=>{clearTimeout(t);res(false)};im.src=src});
+async function pasteHTML(h,files){
+  const d=new DOMParser().parseFromString('<!DOCTYPE html><body>'+h,'text/html'),jobs=[],nonce=Date.now().toString(36),spare=[...(files||[])];
   d.body.querySelectorAll('img').forEach((im,i)=>{
-    const src=im.getAttribute('src')||'';if(okSrc(src)&&!src.startsWith('data:'))return;
-    if(/^(data:image\/|https?:|blob:)/.test(src)){const ph=phSrc(nonce+'-'+i);im.setAttribute('src',ph);im.setAttribute('data-size','m');jobs.push([src,ph])}
+    let src=(im.getAttribute('src')||'').trim();if(/^http:\/\//i.test(src))src='https://'+src.slice(7);
+    if(/^(data:image\/|https:|blob:|file:)/i.test(src)||(!src&&spare.length)){const ph=phSrc(nonce+'-'+i);im.setAttribute('src',ph);im.setAttribute('data-size','m');jobs.push([src,ph])}
   });
   insertAtCaret(clean(d.body.innerHTML));schedulePage();
-  let failed=0;
+  let failed=0,linked=0;
   for(const [src,ph] of jobs){
     const el=[...ed.querySelectorAll('img')].find(x=>x.getAttribute('src')===ph);if(!el)continue;
-    try{const r=await fetch(src);if(!r.ok)throw 0;const blob=await r.blob();if(!/^image\//.test(blob.type))throw 0;
-      const url=await storeImage(blob);if(!okSrc(url))throw 0;el.setAttribute('src',url)}
-    catch{el.remove();failed++}
+    let url=null;
+    // 1) download it and keep our own copy
+    if(/^(data:|https:|blob:)/i.test(src)){try{url=await storeImage(await grab(src))}catch{url=null}}
+    // 2) the clipboard often carries the picture itself as a file (Word, OneNote, Docs): use that
+    if(!url&&spare.length){try{url=await storeImage(spare.shift())}catch{url=null}}
+    // 3) the site won't share the file: show it from its original address
+    if(!url&&/^https:/i.test(src)&&okSrc(src)&&(window.claude||await loads(src))){url=src;linked++}
+    if(url&&okSrc(url))el.setAttribute('src',url);else{el.remove();failed++}
     schedulePage();
   }
-  if(failed)toast(`${failed} picture${failed===1?'':'s'} couldn't be copied (the site blocks it). Right-click the picture, Copy image, then paste it here.`);
+  if(failed)toast(`${failed} picture${failed===1?'':'s'} couldn't be pasted. Right-click the picture, choose Copy image, and paste it on its own.`);
+  else if(linked&&window.claude)toast('Some pictures are linked from their website, and the Claude viewer can\'t show those. They show on your GitHub Pages site.');
+}
+function clipFiles(cd){
+  const out=[...cd.files].filter(f=>/^image\//.test(f.type));
+  if(!out.length&&cd.items)for(const it of cd.items)if(it.kind==='file'&&/^image\//.test(it.type)){const f=it.getAsFile();if(f)out.push(f)}
+  return out;
 }
 ed.addEventListener('paste',e=>{
   const cd=e.clipboardData;if(!cd)return;e.preventDefault();if(readOnly)return;
-  const imgs=[...cd.files].filter(f=>/^image\//.test(f.type)),h=cd.getData('text/html'),t=cd.getData('text/plain');
+  const imgs=clipFiles(cd),h=cd.getData('text/html'),t=cd.getData('text/plain');
   if(h){
     const d=new DOMParser().parseFromString(h,'text/html'),hasText=d.body.textContent.trim().length>0,hasTable=!!d.querySelector('table');
     if(imgs.length&&!hasText&&!hasTable){addFiles(imgs);return}  // a copied picture: use the real file
-    pasteHTML(h);return;
+    pasteHTML(h,imgs);return;
   }
   if(imgs.length){addFiles(imgs);return}
   const tb=t&&t.includes('\t')?tsvTable(t):null;
