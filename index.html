@@ -565,7 +565,7 @@ async function openPage(id){
   let html=null;
   try{html=backend?await backend.getPage(id):null}catch{pst("Couldn't load this page",true);return}
   if(cur!==id)return;
-  ed.innerHTML=clean(html??SAMPLE_PAGES[id]??'');pst(readOnly?'View only':'');
+  ed.innerHTML=clean(html??SAMPLE_PAGES[id]??'');ensureTrail();pst(readOnly?'View only':'');
 }
 function closePage(){if(cur&&pageT){clearTimeout(pageT);savePageNow()}pg.hidden=true;const id=cur;cur=null;render();if(id){select(id);nodeEl(id)?.focus({preventScroll:true})}}
 function schedulePage(){if(readOnly)return;pst('Editing…');clearTimeout(pageT);pageT=setTimeout(savePageNow,700)}
@@ -578,7 +578,25 @@ function savePageNow(){
   pst('Saving…');isSample=false;
   pageChain=pageChain.then(()=>backend.setPage(id,html)).then(()=>{if(cur===id&&!pageT)pst('Saved')},e=>{if(cur===id)fail(e,pst)});
 }
-ed.addEventListener('input',schedulePage);
+ed.addEventListener('input',()=>{ensureTrail();schedulePage()});
+// a table (or picture) that ends the page always gets an empty line after it, so there is somewhere to click and type
+function ensureTrail(){const l=ed.lastElementChild;if(l&&/^(TABLE|IMG)$/.test(l.tagName)){const p=document.createElement('p');p.innerHTML='<br>';ed.append(p)}}
+function caretIn(el,atEnd){const r=document.createRange();r.selectNodeContents(el);r.collapse(!atEnd);const sl=getSelection();sl.removeAllRanges();sl.addRange(r);lastRange=r.cloneRange()}
+// clicking the blank space under the last line puts the caret on that last line, never inside a table above it
+ed.addEventListener('mousedown',e=>{
+  if(e.target!==ed||readOnly)return;const l=ed.lastElementChild;if(!l)return;
+  if(e.clientY<=l.getBoundingClientRect().bottom)return;
+  e.preventDefault();ensureTrail();ed.focus();caretIn(ed.lastElementChild,true);
+});
+// arrow keys can leave a table: Down from its last row, Up from its first row
+ed.addEventListener('keydown',e=>{
+  if(e.key!=='ArrowDown'&&e.key!=='ArrowUp')return;
+  const sl=getSelection();if(!sl.rangeCount)return;let n=sl.anchorNode;if(n&&n.nodeType!==1)n=n.parentNode;
+  const cell=n&&n.closest&&n.closest('td,th'),t=cell&&cell.closest('table');if(!t||!ed.contains(t))return;
+  const rows=t.rows,row=cell.parentElement;
+  if(e.key==='ArrowDown'&&row===rows[rows.length-1]){e.preventDefault();let p=t.nextElementSibling;if(!p){p=document.createElement('p');p.innerHTML='<br>';t.after(p)}caretIn(p,false)}
+  else if(e.key==='ArrowUp'&&row===rows[0]){e.preventDefault();let p=t.previousElementSibling;if(!p){p=document.createElement('p');p.innerHTML='<br>';t.before(p)}caretIn(p,true)}
+});
 document.addEventListener('selectionchange',()=>{const s=getSelection();if(s.rangeCount&&ed.contains(s.anchorNode))lastRange=s.getRangeAt(0).cloneRange()});
 function focusEd(){if(document.activeElement!==ed){ed.focus();if(lastRange){const s=getSelection();s.removeAllRanges();s.addRange(lastRange)}}}
 function blockOf(n){while(n&&n!==ed){if(n.nodeType===1&&/^(H3|P|DIV|LI|BLOCKQUOTE)$/.test(n.tagName))return n;n=n.parentNode}return null}
