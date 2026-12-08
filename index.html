@@ -463,7 +463,7 @@ selEl.addEventListener('click',e=>{
 
 /* ---------- toast ---------- */
 let toastT=0;
-function toast(msg,canUndo){$('#toastT').textContent=msg;$('#toastU').hidden=!canUndo;$('#toast').hidden=false;clearTimeout(toastT);toastT=setTimeout(()=>$('#toast').hidden=true,6000)}
+function toast(msg,canUndo,ms){$('#toastT').textContent=msg;$('#toastU').hidden=!canUndo;$('#toast').hidden=false;clearTimeout(toastT);toastT=setTimeout(()=>$('#toast').hidden=true,ms||6000)}
 $('#toastU').onclick=()=>{undo();$('#toast').hidden=true};
 
 /* ---------- pointer: pan, pinch, drag ---------- */
@@ -640,7 +640,7 @@ async function addFiles(files){
     try{const src=await storeImage(f);if(!okSrc(src))throw new Error('src');focusEd();
       if(!lastRange||!ed.contains(lastRange.startContainer)){const r=document.createRange();r.selectNodeContents(ed);r.collapse(false);const s=getSelection();s.removeAllRanges();s.addRange(r)}
       document.execCommand('insertHTML',false,`<img src="${esc(src)}" data-size="m"><p><br></p>`);schedulePage()}
-    catch{pst("Couldn't add that picture",true)}
+    catch(e){const m=e&&e.sbErr?"Couldn't save the picture: "+sbMessage(e):"Couldn't add that picture";pst(m,true);toast(m,false,15000);console.warn('addFiles',e)}
   }
 }
 $('#file').addEventListener('change',e=>{addFiles(e.target.files);e.target.value=''});
@@ -673,14 +673,23 @@ async function grab(src){
 const loads=src=>new Promise(res=>{const im=new Image();im.referrerPolicy='no-referrer';const t=setTimeout(()=>res(false),10000);im.onload=()=>{clearTimeout(t);res(im.naturalWidth>0)};im.onerror=()=>{clearTimeout(t);res(false)};im.src=src});
 // Supabase Edge Function fetch-image (supabase/functions/fetch-image): downloads a picture server-side,
 // where websites' cross-site download rules don't apply, and saves it to your bucket folder.
-let sbFnMissing=false;
+let sbFnMissing=false,serverWhy='';
 async function serverGrab(src){
-  if(!sb||!sbUser||!backend||backend.mode!=='supabase'||sbFnMissing)return null;
+  serverWhy='';
+  if(!sb||!sbUser||!backend||backend.mode!=='supabase'){serverWhy='you are not signed in to Supabase on this page, so it can\'t save pictures for you';return null}
+  if(sbFnMissing){serverWhy='the fetch-image function isn\'t deployed in Supabase yet';return null}
   try{
     const {data,error}=await sb.functions.invoke('fetch-image',{body:{url:src}});
-    if(error){const st=error.context&&error.context.status;if(st===404||error.name==='FunctionsFetchError'||error.name==='FunctionsRelayError')sbFnMissing=true;return null}
-    const p=data&&data.path;return typeof p==='string'&&p.startsWith(sbUser.id+'/')&&/^[\w-]+\/[\w.-]+$/.test(p)?SB_IMG+p:null;
-  }catch{return null}
+    if(error){
+      const st=error.context&&error.context.status;
+      if(st===404||error.name==='FunctionsFetchError'||error.name==='FunctionsRelayError'){sbFnMissing=true;serverWhy='the fetch-image function isn\'t deployed in Supabase yet';return null}
+      let m='';try{m=(await error.context.json()).error||''}catch{}
+      serverWhy=st===401?'Supabase says you need to sign in again':m?`Supabase couldn't download it: ${String(m).slice(0,90)}`:'Supabase couldn\'t download it';
+      console.warn('fetch-image failed for',src,st,m);return null;
+    }
+    const p=data&&data.path;if(typeof p==='string'&&p.startsWith(sbUser.id+'/')&&/^[\w-]+\/[\w.-]+$/.test(p))return SB_IMG+p;
+    serverWhy='Supabase sent back an unexpected answer';return null;
+  }catch(e){serverWhy='Supabase couldn\'t be reached';console.warn('fetch-image error',e);return null}
 }
 // pictures that are only linked from another website get saved into your own storage when the page opens
 async function saveLinked(id){
@@ -694,29 +703,42 @@ async function saveLinked(id){
   }
   if(n&&cur===id){schedulePage();toast(`Saved ${n} linked picture${n===1?'':'s'} into your Supabase storage`)}
 }
+// lazy-loading sites put a tiny placeholder in src and the real picture in data-src or srcset
+function bestSrc(im){
+  const c=['data-src','data-original','data-lazy-src','data-url','data-full-url','src'].map(a=>(im.getAttribute(a)||'').trim());
+  let ss=im.getAttribute('srcset')||im.getAttribute('data-srcset')||'';
+  if(!ss&&im.parentElement&&im.parentElement.tagName==='PICTURE')ss=[...im.parentElement.querySelectorAll('source')].map(x=>x.getAttribute('srcset')).find(Boolean)||'';
+  if(ss){const best=ss.split(/,\s+(?=\S)/).map(x=>x.trim().split(/\s+/)).map(([u,w])=>[u,parseFloat(w)||1]).sort((a,b)=>b[1]-a[1])[0];if(best&&best[0])c.unshift(best[0])}
+  return c.find(x=>/^(https?:)?\/\//i.test(x))?.replace(/^\/\//,'https://')||c.find(x=>/^(data:image\/|blob:|file:)/i.test(x))||'';
+}
 async function pasteHTML(h,files){
   const d=new DOMParser().parseFromString('<!DOCTYPE html><body>'+h,'text/html'),jobs=[],nonce=Date.now().toString(36),spare=[...(files||[])];
   d.body.querySelectorAll('img').forEach((im,i)=>{
-    let src=(im.getAttribute('src')||'').trim();if(/^http:\/\//i.test(src))src='https://'+src.slice(7);
+    let src=bestSrc(im);if(/^http:\/\//i.test(src))src='https://'+src.slice(7);
     if(/^(data:image\/|https:|blob:|file:)/i.test(src)||(!src&&spare.length)){const ph=phSrc(nonce+'-'+i);im.setAttribute('src',ph);im.setAttribute('data-size','m');jobs.push([src,ph])}
   });
   insertAtCaret(clean(d.body.innerHTML));schedulePage();
-  let failed=0,linked=0;
+  let failed=0,linked=0,why='';
   for(const [src,ph] of jobs){
     const el=[...ed.querySelectorAll('img')].find(x=>x.getAttribute('src')===ph);if(!el)continue;
     let url=null;
     // 1) download it and keep our own copy
-    if(/^(data:|https:|blob:)/i.test(src)){try{url=await storeImage(await grab(src))}catch{url=null}}
+    let stWhy='';
+    if(/^(data:|https:|blob:)/i.test(src)){let blob=null;try{blob=await grab(src)}catch{}
+      if(blob){try{url=await storeImage(blob)}catch(e){url=null;stWhy=e&&e.sbErr?'saving to Supabase failed ('+sbMessage(e)+')':'saving the picture failed'}}}
     // 2) ask your Supabase server to download it (sites can't block that the way they block browsers)
-    if(!url&&/^https?:/i.test(src))url=await serverGrab(src);
+    let sWhy='';if(!url&&/^https?:/i.test(src)){url=await serverGrab(src);sWhy=serverWhy}
     // 3) the clipboard often carries the picture itself as a file (Word, OneNote, Docs): use that
     if(!url&&spare.length){try{url=await storeImage(spare.shift())}catch{url=null}}
     // 4) nothing worked: show it from its original address
     if(!url&&/^https:/i.test(src)&&okSrc(src)&&(window.claude||await loads(src))){url=src;linked++}
-    if(url&&okSrc(url))el.setAttribute('src',url);else{el.remove();failed++}
+    if(url&&okSrc(url))el.setAttribute('src',url);
+    else{el.remove();failed++;
+      if(!why)why=stWhy?stWhy:/^(blob:|file:)/i.test(src)||!src?'it came from an app, and the app didn\'t put the picture itself on the clipboard':sWhy?sWhy+', and the site won\'t show it outside its own pages':'the site won\'t share it';
+      console.warn('Picture not pasted:',src||'(no address)',why)}
     schedulePage();
   }
-  if(failed)toast(`${failed} picture${failed===1?'':'s'} couldn't be pasted. Right-click the picture, choose Copy image, and paste it on its own.`);
+  if(failed)toast(`${failed} picture${failed===1?'':'s'} couldn't be pasted: ${why}. Try right-clicking the picture, choosing Copy image, and pasting it on its own.`,false,15000);
   else if(linked&&window.claude)toast('Some pictures are linked from their website, and the Claude viewer can\'t show those. They show on your GitHub Pages site.');
 }
 function clipFiles(cd){
