@@ -567,6 +567,7 @@ async function openPage(id){
   try{html=backend?await backend.getPage(id):null}catch{pst("Couldn't load this page",true);return}
   if(cur!==id)return;
   ed.innerHTML=clean(html??SAMPLE_PAGES[id]??'');ensureTrail();pst(readOnly?'View only':'');
+  saveLinked(id);
 }
 function closePage(){if(cur&&pageT){clearTimeout(pageT);savePageNow()}pg.hidden=true;const id=cur;cur=null;render();if(id){select(id);nodeEl(id)?.focus({preventScroll:true})}}
 function schedulePage(){if(readOnly)return;pst('Editing…');clearTimeout(pageT);pageT=setTimeout(savePageNow,700)}
@@ -670,6 +671,29 @@ async function grab(src){
   finally{clearTimeout(tm)}
 }
 const loads=src=>new Promise(res=>{const im=new Image();im.referrerPolicy='no-referrer';const t=setTimeout(()=>res(false),10000);im.onload=()=>{clearTimeout(t);res(im.naturalWidth>0)};im.onerror=()=>{clearTimeout(t);res(false)};im.src=src});
+// Supabase Edge Function fetch-image (supabase/functions/fetch-image): downloads a picture server-side,
+// where websites' cross-site download rules don't apply, and saves it to your bucket folder.
+let sbFnMissing=false;
+async function serverGrab(src){
+  if(!sb||!sbUser||!backend||backend.mode!=='supabase'||sbFnMissing)return null;
+  try{
+    const {data,error}=await sb.functions.invoke('fetch-image',{body:{url:src}});
+    if(error){const st=error.context&&error.context.status;if(st===404||error.name==='FunctionsFetchError'||error.name==='FunctionsRelayError')sbFnMissing=true;return null}
+    const p=data&&data.path;return typeof p==='string'&&p.startsWith(sbUser.id+'/')&&/^[\w-]+\/[\w.-]+$/.test(p)?SB_IMG+p:null;
+  }catch{return null}
+}
+// pictures that are only linked from another website get saved into your own storage when the page opens
+async function saveLinked(id){
+  if(readOnly||!backend||backend.mode!=='supabase'||sbFnMissing)return;
+  const linked=[...ed.querySelectorAll('img')].filter(im=>{const s=im.getAttribute('src')||'';return /^https:/i.test(s)&&!(SB_IMG&&s.startsWith(SB_IMG))});
+  let n=0;
+  for(const im of linked){
+    if(cur!==id||!ed.contains(im))return;
+    const url=await serverGrab(im.getAttribute('src'));
+    if(url&&cur===id&&ed.contains(im)){im.setAttribute('src',url);n++}
+  }
+  if(n&&cur===id){schedulePage();toast(`Saved ${n} linked picture${n===1?'':'s'} into your Supabase storage`)}
+}
 async function pasteHTML(h,files){
   const d=new DOMParser().parseFromString('<!DOCTYPE html><body>'+h,'text/html'),jobs=[],nonce=Date.now().toString(36),spare=[...(files||[])];
   d.body.querySelectorAll('img').forEach((im,i)=>{
@@ -683,9 +707,11 @@ async function pasteHTML(h,files){
     let url=null;
     // 1) download it and keep our own copy
     if(/^(data:|https:|blob:)/i.test(src)){try{url=await storeImage(await grab(src))}catch{url=null}}
-    // 2) the clipboard often carries the picture itself as a file (Word, OneNote, Docs): use that
+    // 2) ask your Supabase server to download it (sites can't block that the way they block browsers)
+    if(!url&&/^https?:/i.test(src))url=await serverGrab(src);
+    // 3) the clipboard often carries the picture itself as a file (Word, OneNote, Docs): use that
     if(!url&&spare.length){try{url=await storeImage(spare.shift())}catch{url=null}}
-    // 3) the site won't share the file: show it from its original address
+    // 4) nothing worked: show it from its original address
     if(!url&&/^https:/i.test(src)&&okSrc(src)&&(window.claude||await loads(src))){url=src;linked++}
     if(url&&okSrc(url))el.setAttribute('src',url);else{el.remove();failed++}
     schedulePage();

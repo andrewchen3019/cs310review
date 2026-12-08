@@ -26,3 +26,20 @@ On first sign-in, the map you already have (and its pages) is copied into Supaba
 To skip step 3 on every device, you can put the URL and anon key in the `SUPABASE` constant near the bottom of `index.html`. The anon key is meant to be public, and the row-level security rules keep the data private.
 
 The Claude artifact viewer blocks connections to outside sites, so Supabase saving does not work inside the artifact link.
+
+## Saving pictures from sites that block copying (optional)
+
+Browsers may only download a picture from another website if that site allows it, and most don't. The Edge Function in `supabase/functions/fetch-image` downloads the picture on Supabase's side instead and saves it into your own folder in the `organizer-images` bucket. It only works for signed-in users, refuses private network addresses, and accepts PNG, JPEG, GIF and WebP up to 10 MB.
+
+Deploy it once, either way:
+
+- **Dashboard:** Edge Functions → Deploy a new function → Via Editor. Name it `fetch-image`, paste in `supabase/functions/fetch-image/index.ts`, keep "Enforce JWT verification" on, and Deploy.
+- **CLI:** run these from the repository folder. Your project ref is the part of your project URL before `.supabase.co`.
+
+  ```bash
+  npx supabase login
+  npx supabase link --project-ref YOUR_PROJECT_REF
+  npx supabase functions deploy fetch-image
+  ```
+
+After that, pasted pictures that a site blocks are saved through the function. Pictures that were only linked from another website get saved the next time you open their page. Until it's deployed, the page falls back to linking those pictures from their website.
